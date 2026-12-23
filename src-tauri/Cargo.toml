@@ -1,6 +1,6 @@
 [package]
 name = "mrmak-workspace"
-version = "0.5.1"
+version = "0.6.6"
 description = "Mr. Mak workspace and independent agent terminals"
 authors = ["Mr. Mak Workspace contributors"]
 edition = "2021"
@@ -23,6 +23,9 @@ drag = "=2.1.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-plugin-global-shortcut = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_Com"] }

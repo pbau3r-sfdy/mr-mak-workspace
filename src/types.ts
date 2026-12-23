@@ -6,7 +6,15 @@ export interface WorkspaceStep {
    * selected by file extension. `compare3d` = a Compare3DManifest JSON and
    * the step renders the side-by-side 3D viewer instead.
    */
-  viewer?: 'compare3d'
+  viewer?: 'compare3d' | 'card'
+}
+
+/** Milestone progress shown as a mini bar on the home card. */
+export interface WorkspaceProgress {
+  done: number
+  total: number
+  /** Short caption next to the count, e.g. the milestone name. */
+  label?: string
 }
 
 export interface WorkspaceEntity {
@@ -15,6 +23,15 @@ export interface WorkspaceEntity {
   description: string
   /** Optional project emblem, relative to this entity's folder. */
   icon?: string
+  /** Optional cover image for the home card, relative to this entity's folder. */
+  cover?: string
+  /**
+   * Optional progress bar on the home card. Ignored (the card stays plain)
+   * unless `total` > 0 and 0 <= `done` <= `total`.
+   */
+  progress?: WorkspaceProgress
+  /** Optional short current phase, shown as a chip on the home card. */
+  phase?: string
   type: 'standalone' | 'group'
   category: string
   created: string

@@ -1,19 +1,27 @@
 import { createReadStream } from 'node:fs';
+import http from 'node:http';
 import { readdir, readFile, stat, realpath, mkdir, writeFile, rename, unlink } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { realFile, secret, within } from './util.mjs';
+import { expandHome, json, publicError, realFile, secret, within } from './util.mjs';
+import { isMacOS } from './platform.mjs';
 import { serveReport } from './report-chrome.mjs';
 
 const mime = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream',
+  '.m4v': 'video/mp4', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
 };
+// WebKit on macOS plays QuickTime screen recordings and shows iPhone photos.
+// WebView2 and WebKitGTK may not, so they keep the "Open in its application" card.
+if (isMacOS) Object.assign(mime, { '.mov': 'video/quicktime', '.heic': 'image/heic', '.heif': 'image/heif' });
 const textExtensions = new Set(['.txt', '.md', '.json', '.js', '.mjs', '.ts', '.tsx', '.jsx', '.css', '.py', '.rs', '.toml', '.yaml', '.yml', '.csv', '.log', '.xml', '.ini', '.ps1', '.cmd', '.sh', '.gitignore']);
 const secretPart = value => value.startsWith('.') || /^(node_modules|target|oauth_.*\.json|.*_secret.*\.json|tokens?\.json|auth\.json)$/i.test(value);
+const SCOPED_GRANT_MS = 12 * 60 * 60 * 1000;
+const sharedReportFile = relative => /^workspace\/_shared\/(report\.(css|js)|examples\.css)$/.test(relative);
+const encodePath = relative => relative.split('/').map(encodeURIComponent).join('/');
 
 export async function serveFile(request, response, file, info, headers = {}) {
   const contentType = mime[path.extname(file).toLowerCase()] || 'application/octet-stream';
@@ -36,7 +44,51 @@ export async function serveFile(request, response, file, info, headers = {}) {
 }
 
 export class Files {
-  constructor(repo) { this.repo = repo; this.grants = new Map(); this.repoGrant = this.grant(repo); this.writes = Promise.resolve(); }
+  constructor(repo) { this.repo = repo; this.grants = new Map(); this.scoped = new Map(); this.sites = new Map(); this.repoGrant = this.grant(repo); this.writes = Promise.resolve(); }
+  scopedGrant(root, relative) {
+    const folder = relative.split('/').slice(0, -1);
+    // A report can use its own card and the shared chrome, never the whole repository.
+    const prefix = root === this.repo && folder[0] === 'workspace' && folder.length > 1 ? `workspace/${folder[1]}/`
+      : root === this.repo && (!folder.length || folder.join('/') === 'workspace') ? relative
+      : folder.length ? folder.join('/') + '/' : '';
+    const now = Date.now();
+    for (const [token, grant] of this.scoped) {
+      if (grant.expires < now) this.dropScoped(token);
+      else if (grant.root === root && grant.prefix === prefix) { grant.expires = now + SCOPED_GRANT_MS; return token; }
+    }
+    if (this.scoped.size >= 200) this.dropScoped(this.scoped.keys().next().value);
+    const token = secret(); this.scoped.set(token, { root, prefix, expires: now + SCOPED_GRANT_MS }); return token;
+  }
+  // Each report folder is served from its own local port. Its pages share one origin, so a
+  // multi-page report can frame and read its own pages, while other reports, the UI and the
+  // repository grant stay on different origins.
+  site(token) {
+    let site = this.sites.get(token);
+    if (site) return site.ready;
+    const server = http.createServer(async (request, response) => {
+      try {
+        if (request.headers.host !== site.host || !['GET', 'HEAD'].includes(request.method)) throw Object.assign(new Error('Not allowed'), { status: 403 });
+        await this.content(request, response, new URL(request.url, site.origin), token);
+      } catch (error) { if (!response.headersSent) json(response, error.status || 404, { error: publicError(error) }); }
+    });
+    site = { server, fresh: true };
+    site.ready = new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => { site.host = `127.0.0.1:${server.address().port}`; site.origin = `http://${site.host}`; resolve(site); });
+    });
+    this.sites.set(token, site);
+    return site.ready;
+  }
+  dropScoped(token) {
+    this.scoped.delete(token);
+    const site = this.sites.get(token);
+    if (!site) return;
+    this.sites.delete(token);
+    site.server.closeAllConnections?.(); site.server.close();
+  }
+  async close() {
+    for (const token of [...this.sites.keys()]) this.dropScoped(token);
+  }
   grant(root) {
     for (const [token, value] of this.grants) if (value === root) return token;
     const token = secret(); this.grants.set(token, root); return token;
@@ -48,10 +100,10 @@ export class Files {
     return `${this.origin}/view/${this.grant(root)}/${path.relative(root, absolute).split(path.sep).map(encodeURIComponent).join('/')}`;
   }
   async list(folder = this.repo, mode = 'main', query = '') {
-    const actual = await realpath(path.resolve(folder));
+    const actual = await realpath(path.resolve(expandHome(folder)));
     const entries = await readdir(actual, { withFileTypes: true });
     const atRoot = actual.toLowerCase() === this.repo.toLowerCase();
-    const filtered = entries.filter(entry => (!atRoot || mode === 'all' || ['inbox', 'projects', 'workspace', 'knowledge', 'processes', 'context'].includes(entry.name)) && (!query || entry.name.toLowerCase().includes(query.toLowerCase())));
+    const filtered = entries.filter(entry => (!atRoot || mode === 'all' || ['inbox', 'projects', 'workspace', 'knowledge', 'processes', 'context'].includes(entry.name)) && (!query || entry.name.normalize('NFC').toLowerCase().includes(query.normalize('NFC').toLowerCase())));
     const result = await Promise.all(filtered.slice(0, 1500).map(async entry => {
       const full = path.join(actual, entry.name);
       const info = await stat(full).catch(() => null);
@@ -67,7 +119,7 @@ export class Files {
     return { path: actual, parent: path.dirname(actual), entries: result, truncated: filtered.length > 1500, mode };
   }
   async preview(file) {
-    const actual = await realpath(path.resolve(file));
+    const actual = await realpath(path.resolve(expandHome(file)));
     const info = await stat(actual);
     if (!info.isFile()) throw new Error('Choose a file to preview');
     const ext = path.extname(actual).toLowerCase();
@@ -105,14 +157,59 @@ export class Files {
     this.writes = operation;
     return operation;
   }
-  async content(request, response, url) {
+  async content(request, response, url, siteToken = null) {
     const match = /^\/view\/([\w-]+)\/(.*)$/.exec(url.pathname);
-    if (!match || !this.grants.has(match[1])) throw Object.assign(new Error('Preview not found'), { status: 404 });
-    const relative = decodeURIComponent(match[2]);
-    if (relative.split(/[\\/]/).some(secretPart)) throw Object.assign(new Error('Private application files cannot be loaded by reports'), { status: 403 });
-    const { file, info } = await realFile(this.grants.get(match[1]), relative);
+    // A folder's port serves that folder's grant only.
+    const scoped = match && (!siteToken || match[1] === siteToken) ? this.scoped.get(match[1]) : null;
+    if (scoped && scoped.expires < Date.now()) {
+      this.scoped.delete(match[1]); response.once('close', () => this.dropScoped(match[1]));
+      throw Object.assign(new Error('Preview not found'), { status: 404 });
+    }
+    if (!match || !(scoped || (!siteToken && this.grants.has(match[1])))) throw Object.assign(new Error('Preview not found'), { status: 404 });
+    const relative = decodeURIComponent(match[2]).replaceAll('\\', '/');
+    if (relative.split('/').some(secretPart)) throw Object.assign(new Error('Private application files cannot be loaded by reports'), { status: 403 });
+    const root = scoped ? scoped.root : this.grants.get(match[1]);
+    let fileRoot = root, filePath = relative;
+    if (scoped) {
+      const folder = !scoped.prefix || scoped.prefix.endsWith('/');
+      if (folder && relative.startsWith(scoped.prefix)) {
+        fileRoot = path.resolve(root, scoped.prefix); filePath = relative.slice(scoped.prefix.length);
+      } else if (!folder && relative === scoped.prefix) {
+        fileRoot = path.dirname(path.resolve(root, scoped.prefix)); filePath = path.basename(scoped.prefix);
+      } else if (root === this.repo && sharedReportFile(relative)) {
+        fileRoot = path.join(root, 'workspace/_shared'); filePath = relative.slice('workspace/_shared/'.length);
+      } else throw Object.assign(new Error('This file is outside the selected report.'), { status: 403 });
+    }
+    // Resolve links against the allowed folder, not the repository root.
+    const { file, info } = await realFile(fileRoot, filePath);
     if (!info.isFile()) throw Object.assign(new Error('File not found'), { status: 404 });
+    const headers = { 'Referrer-Policy': 'no-referrer', 'Access-Control-Allow-Origin': this.uiOrigin, 'Cross-Origin-Resource-Policy': 'cross-origin' };
+    const document = /\.(html?|svg)$/i.test(file), html = /\.html?$/i.test(file);
+    // HTML runs on its folder's port. SVG stays an opaque document on the shared port, so <img> keeps working in the UI.
+    if (html && !siteToken) {
+      const token = scoped ? match[1] : this.scopedGrant(root, relative), site = await this.site(token);
+      response.writeHead(302, { ...headers, 'Cache-Control': 'no-store', Location: `${site.origin}/view/${token}/${encodePath(relative)}${url.search}` });
+      response.end(); return;
+    }
+    if (document && !scoped) {
+      response.writeHead(302, { ...headers, 'Cache-Control': 'no-store', Location: `/view/${this.scopedGrant(root, relative)}/${encodePath(relative)}${url.search}` });
+      response.end(); return;
+    }
+    if (scoped) {
+      scoped.expires = Date.now() + SCOPED_GRANT_MS;
+      headers['Access-Control-Allow-Origin'] = '*';
+      headers['Cache-Control'] = 'no-store';
+    }
+    if (document) {
+      const base = `${url.origin}/view/${match[1]}/`, own = base + encodePath(scoped.prefix);
+      const shared = root === this.repo ? ` ${base}workspace/_shared/` : '';
+      const origin = html ? ' allow-same-origin' : '';
+      headers['Content-Security-Policy'] = `sandbox allow-scripts${origin} allow-forms allow-popups allow-downloads; default-src 'none'; script-src 'unsafe-inline' ${own}${shared}; style-src 'unsafe-inline' ${own}${shared}; img-src data: blob: ${own}${shared}; media-src blob: ${own}; font-src data: ${own}${shared}; connect-src ${own}; frame-src ${own}; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${this.uiOrigin} ${url.origin}`;
+      // A port can return in a later session for another folder; start each folder with empty storage.
+      const site = siteToken && this.sites.get(siteToken);
+      if (site?.fresh) { site.fresh = false; headers['Clear-Site-Data'] = '"storage"'; }
+    }
     const serve = /\.html?$/i.test(file) ? serveReport : serveFile;
-    await serve(request, response, file, info, { 'Referrer-Policy': 'no-referrer', 'Access-Control-Allow-Origin': this.uiOrigin, 'Cross-Origin-Resource-Policy': 'cross-origin' });
+    await serve(request, response, file, info, headers, { parentOrigin: this.uiOrigin });
   }
 }

@@ -1,26 +1,106 @@
 # Changelog
 
-## Unreleased - macOS
+## 0.6.6 - 2026-11-20
 
-- Build and run the desktop app on macOS: `./setup.sh desktop` produces `Mr. Mak Workspace.app` and a `.dmg`; **Start Mr. Mak.command** opens it on the repository.
-- Bundle a self-contained Node on macOS when the local Node is a Homebrew build linked to `libnode.dylib`, and keep the bundled copy writable so rebuilds succeed.
-- Fix terminals on macOS: node-pty's `spawn-helper` is made executable after install and in the desktop runtime.
-- Use ⌘ for app shortcuts, copy and paste on macOS; Ctrl+C reaches the CLI. Chat numbers use ⌘1–9 (physical keys, so Option/Alt layouts work).
-- Add ⌃⌥Space as the macOS recall shortcut (Settings and menu-bar menu), and restore closed windows from the Dock icon.
-- Drag files from Workspace to other apps on macOS; Show in Finder selects the file.
-- Give the service the login-shell PATH when the app starts from Finder or the Dock, so installed CLIs are found.
-- Find the Tailscale CLI inside Tailscale.app, read Claude Code's managed MCP file from its macOS/Linux location, and ask for microphone access with a usage description.
-- Say Finder/Trash on macOS instead of Explorer/Recycle Bin.
-- Add a Chats menu on macOS with Chat 1–9 on ⌘1–⌘9; the native window never passes ⌘+number to the page.
-- Quote dropped shell paths the zsh/bash way ('\'') on macOS and Linux, so names with an apostrophe work.
-- Add `scripts/check-macos-native.sh`: menus, ⌘1–9, ⌘⇧W, Dock reopen and ⌃⌥Space checked through Accessibility.
+- Simplify New chat: the name field comes first, one agent dropdown replaces the six tiles, the permission choice stays visible, and project, folder, group, effort and resume are under **More options**, whose folded row shows the current folder, group and effort.
+- Suggest a fresh chat by context occupancy (Off, 50, 70 or 85 percent; 70 by default) instead of message counts or transcript size. **Later** now waits 24 hours and **Not for this chat** lasts; both are saved with the chat, so restarts no longer bring the suggestion back. A suggestion that was off stays off.
+- Change a Claude Code chat's model and reasoning effort from the chat footer. A change the CLI does not confirm, including a declined switch, keeps the previous model. Other agents open their own picker in the terminal.
+- Notify paired phones when an agent finishes its turn or a chat starts waiting, with per-chat mute, no notification while a phone shows that chat, and no sends to idle, expired or revoked phones. Payloads carry only the chat's name and id, encrypted for the phone. Claude's automatic API retries no longer count as waiting; a turn stopped by an API error does.
+- Show Git state, changed lines, the selected agent's reads and writes, diffs and a folder size map in Files. Git runs read-only with repository hooks, filter drivers, external diff and fsmonitor disabled.
+- Show an optional cover, phase and progress on Workspace cards, on desktop and phone. Covers and icons must stay inside their card folder.
 
-## 0.5.1 - 2026-10-09
+Thanks to @vanderleitelesjr for the footer model menu, phone notifications, Files insights and card covers. This release includes #82, #83, #85, #86 and #100.
+
+## 0.6.5 - 2026-11-20
+
+- Keep chat History through a power cut. The chat list is flushed to disk before it replaces the previous copy, and a second copy is kept in `sessions.json.bak`. If the list cannot be read on start, it is kept aside as `sessions.json.unreadable-<time>` and History loads from the backup instead of starting empty.
+- Mark a chat as unread, or as read without opening it, from its tab's right-click menu. The mark survives restart and clears when the chat is opened.
+- Copy and paste in the terminal also work when a dictation or automation tool sends Ctrl+C or Ctrl+V without a scan code, including on non-Latin keyboard layouts. The shortcut no longer reaches the agent CLI as `^C` or `^V`.
+- Update the bundled hono and `@hono/node-server` to clear five moderate advisories, and update vite, zod, eslint and typescript-eslint in the build tools.
+
+Thanks to @nsoth for the unread mark and the terminal shortcut fix. This release includes #97, #98 and #99.
+
+## 0.6.4 - 2026-11-12
+
+- Keep New chat compact. Agent selection, chat name and the permission checkbox stay visible; project, working folder, group, reasoning effort and native resume are under Advanced, closed by default. Existing defaults and entered values are preserved.
+- Reduce typing lag in long Conversation histories by reusing rendered Markdown when a message has not changed.
+- Keep Japanese IME confirmation in macOS/WebKit from sending a message, submitting an edit or accepting a slash command. Ordinary Enter and Shift+Enter keep their existing behavior.
+
+Thanks to @noprops for the Conversation fixes. This release includes #90, #91 and #92.
+
+## 0.6.3 - 2026-11-06
+
+- Answer CLI questions in Conversation and on the phone, including multiple selections, typed answers and long option descriptions. Keep unread indicators and compaction messages current, and ignore terminal device replies when deciding whether you are typing.
+- Read Antigravity and OpenCode conversations alongside Codex and Claude, with tool activity and media previews. Native history is read without changing the provider's database. Antigravity session discovery and context updates keep running while its transcript is attached.
+- Show each chat's latest context occupancy, with unknown states when native data is missing or stale. Claude's model-based window is labelled as an estimate; OpenCode reports tokens without inventing a limit.
+- Choose the default reasoning effort in Settings or New chat. Extra high remains the initial default, and existing chats and explicit choices keep their effort.
+- Group tabs by project with one button. Custom names survive ungrouping, regrouping and app restart, including groups whose members are all open.
+- Remove inherited Claude parent-session identity from new terminal chats while preserving user configuration. Recognize Antigravity 1.4.7 log suffixes and its print/streaming lifecycle messages without accepting arbitrary trailing text.
+- Update the pinned setup-python action and add context/unread browser checks on Windows and macOS.
+- Patch the bundled `@hono/node-server` dependency to 2.1.3 for [GHSA-rmxm-3fg6-px4f](https://github.com/advisories/GHSA-rmxm-3fg6-px4f).
+
+Thanks to @vladimirstempel and @vanderleitelesjr for the contributions. This release includes #61, #62, #63, #64, #68, #70 and #71. The remaining feature stack is being split for separate review.
+
+Phone Codex first-message delivery (#67) and OpenCode terminal touch navigation (#69) remain under investigation.
+
+## 0.6.2 - 2026-10-29
+
+- Give each report folder its own local origin. Pages of one report can frame and read each other again, so multi-page reports such as a project wiki show their articles. Other reports, the app and the repository grant stay on separate origins, a folder starts each session with empty browser storage, and reports cannot start workers or service workers.
+
+## 0.6.1 - 2026-10-24
+
+- Reduce unnecessary drawing in the sidebar logo and 3D viewer. Static models stop submitting frames, while camera controls, shading changes and restored graphics contexts still repaint.
+- Update the Rust toolchain action to the reviewed commit pin.
+- MCP lists the servers of Claude plugins that claude.ai syncs to the signed-in account (for example PDF Viewer), with the same on/off state Claude Code uses. claude.ai connectors are not stored on the computer, so the panel points to `/mcp` in a Claude chat for them.
+- An empty MCP configuration file, as Antigravity creates before a server is added, no longer shows a read error in MCP.
+- Add independent Workspace and Chat themes with thirteen named palettes: Codex / ChatGPT, Antigravity, Claude Code, and light/dark variants of Nordic, Forest, Sandstone, Ocean and Plum. Saved choices sync across windows and apply to standard reports, Conversation and Terminal without losing drafts or reconnecting the CLI. Reading text and action labels maintain at least 4.5:1 contrast.
+
+- Restrict desktop HTML and SVG previews to the selected report folder, with expiring access and an opaque sandbox. Keep local report assets, theme changes and external links working.
+- Keep desktop window credentials in memory, with native reload recovery. Bundle Inter and Fraunces locally so the app UI does not request Google Fonts.
+- Limit phone pairing attempts per source, invalidate repeatedly guessed codes, and expire phones after 30 idle days.
+- Enforce the selected permission default when the coordinator sends to or reopens an existing bypass chat.
+- Preserve typographic apostrophes as literal text in Windows command shims and pasted shell paths.
+- Refresh six service dependency versions to clear the current npm audit findings.
+- Read optional mesh-generation credentials from the Hugging Face login or environment, and update the video downloader minimum version. The Linux glib dependency advisory remains an upstream follow-up, documented in SECURITY.md.
+
+## 0.5.2 - 2026-10-18
+
+- Group chat tabs with named, coloured headers. Drag or collapse a group, manage it from a tab's right-click menu, and find groups in History. Deleting a group keeps its chats. Pinned tabs retain their separate order.
+- Add an optional Conversation view for Claude Code and Codex, with Markdown, images, attachments, dictation, local file previews, read aloud and command completion. Terminal remains available for native CLI controls. Double-click or press F2 to rename a tab.
+- Answer CLI menus in Conversation with one-use approvals bound to the current process and full visible prompt. Changed commands, repeated submissions and changes during menu navigation are rejected.
+- Edit sent Claude messages through its native rewind. Full message labels must match exactly; ambiguous shortened labels require choosing in the terminal.
+- Clear sent command drafts before switching to Terminal, so returning to Conversation cannot restore a command that was already delivered.
+- List recent projects in New chat, pin favourite folders and filter History by project. Paired phones can select listed folders. Optional fresh-chat suggestions save a handoff and continue with the same agent and permission settings.
+- Read Codex 0.163 completed-item transcripts and follow native rewinds or `/new`. Use `--no-daemon` when supported so each terminal stays linked to its conversation. Show the active model and compact CLI/background-agent events.
+- Mobile Terminal defaults to wrapping text, with Fit and Actual modes available. Add Workspace pull-to-refresh and Android Chrome/Edge back navigation. Preserve report positions without replaying a stale restore on fragment navigation.
+- Improve macOS keyboard layouts, Option/Meta settings, clipboard, Retina drag/drop, downloads, Finder/Trash operations, recall shortcuts, CLI paths and process cleanup. Validate bundled Node and ad-hoc app signatures. Developer ID signing and notarization are not included.
+- Improve macOS setup documentation and local voice installation. Preserve accented Whisper transcripts on Windows.
+- Reset alternate-screen and mouse-capture modes before restarting a CLI; let Claude exit gracefully before the bounded hard-stop fallback.
+- Accept quoted Windows installation paths when updating.
+- Update five official GitHub Actions at verified commit pins. Keep release dependency jobs read-only, without persisted checkout credentials or automatic npm caching.
+
+## 0.5.1 - 2026-10-14
+
+- Add Antigravity CLI chats with Google sign-in, reasoning effort, per-chat native history recovery and MCP inventory. Install `agy` separately, then choose it in New chat. Model access remains controlled by Google.
+- Harden release jobs: build with read-only tokens and no saved Git credentials, separate dependency checks from tag publication, pin Actions to full commit hashes and disable npm caches in release workflows. Dependabot tracks the pinned Actions.
+- Update the optional img2threejs vision environment to Transformers 5.10.0. Pin Hugging Face model revisions and verify MediaPipe downloads with SHA-256, including cached files.
+- Validate conversation IDs and voice coordinator chat options on the server. Read malformed HTML reports without repeated backtracking.
+- Launch native Windows CLI executables directly, avoiding the encoded PowerShell wrapper that triggered the reported Norton block. Command scripts still use the full PowerShell path.
+- Improve macOS support: native app/DMG packaging, Finder and Dock behavior, Command-key shortcuts, drag and drop, microphone permission and a bundled Node runtime. A login-shell timeout keeps launch responsive. CI archives retain executable permissions.
+- Start Windows agent chats through the full PowerShell path, even when its folder is missing from PATH.
+- Support CLI selection copy through OSC 52 after a foreground selection or Copy gesture. Background output and clipboard read requests are rejected.
+- Add `Setup.ps1 -Mode Update` for source builds. Run it in an external PowerShell window; it waits for you to quit, preserves custom installation folders and restarts the same repository.
+- Improve mobile navigation and reconnect after sleep. Keep independent chat, report tab and scroll positions, including after reload. A message can reference the current report without attaching its contents.
+- Preview and download shared conversation images and videos through paired, scoped access. Images support zoom and pan. Recent activity starts collapsed.
+- Add optional local Whisper dictation on desktop and mobile, with one provider setting and recoverable recordings. Desktop dictation inserts text without pressing Enter. Updates preserve existing providers, models and appearance choices.
+- Add optional local Read aloud with Michael and Emma voices. Cross-platform Python setup uses pinned model files and SHA-256 checks. No models are downloaded at app startup, and no cloud fallback is automatic.
 
 - Click a card's status dot in the desktop Workspace to set Active, Done or Archived, change its category, or pin it. Changes save immediately; archived cards keep their files and can be restored through search or Show archive.
 - Retry card saves when Windows briefly locks the registry, preserving the latest metadata and cleaning up unsuccessful temporary writes.
 - Add left/right terminal arrows on phones for CLI menus such as reasoning effort. Keep all keys visible with touch-sized buttons that wrap on narrow screens.
 - Close an agent chat from the phone after confirmation. Its desktop tab closes too; the saved conversation stays in History and the phone retains its unsent draft.
+
+Thanks to @pbau3r-sfdy, @serhat1akman and @redDwarf03 for the contributions and reports. Outstanding security work remains tracked separately; this release does not close the full security review.
 
 ## 0.5.0 - 2026-10-09
 

@@ -2206,9 +2206,10 @@ dependencies = [
 
 [[package]]
 name = "mrmak-workspace"
-version = "0.5.1"
+version = "0.6.6"
 dependencies = [
  "drag",
+ "libc",
  "rfd",
  "serde",
  "serde_json",

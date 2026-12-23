@@ -40,6 +40,14 @@ try {
             await frame.locator(`#${id}:visible`).waitFor();
           }
         }
+      } else if (step.viewer === 'card') {
+        await page.locator('.card-content h1').waitFor();
+        assert.match(await page.locator('.card-readonly').textContent(), /desktop app/);
+        assert.equal(await page.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
+        for (const image of await page.locator('.card-entry-image img').all()) {
+          await image.waitFor();
+          assert.ok(await image.evaluate(node => node.complete && node.naturalWidth > 0), 'Card image should load in browser preview');
+        }
       } else {
         await page.locator('.mak-markdown h1').waitFor();
       }
@@ -71,7 +79,7 @@ try {
   await page.getByRole('img', { name: 'Reference', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Image preview', exact: true });
   await dialog.waitFor();
-  assert.equal(await dialog.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(12, 13, 17)');
+  assert.equal(await dialog.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(35, 35, 41)');
   assert.equal(await dialog.evaluate(node => getComputedStyle(node).display), 'flex');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
@@ -85,7 +93,7 @@ try {
   assert.equal(await page.locator('.mak-markdown h1').evaluate(node => getComputedStyle(node).color), 'rgb(17, 21, 33)');
   await page.getByRole('img', { name: 'Reference', exact: true }).click();
   await dialog.waitFor();
-  assert.equal(await dialog.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(242, 244, 247)');
+  assert.equal(await dialog.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(232, 235, 241)');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.goto(`${url}#/creative-mcp/0`);
   await page.locator('.report-document[aria-busy=false]').waitFor();

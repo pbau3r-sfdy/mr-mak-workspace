@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '../desktop/Icons'
 import { transcribeMobileAudio, type DictationInfo } from './client'
+import { onDoubleCtrl } from './double-ctrl'
 import { deleteVoiceDraft, readVoiceDraft, saveVoiceDraft, type VoiceDraft } from './voice-drafts'
 
 type Phase = 'idle' | 'permission' | 'recording' | 'transcribing' | 'saved'
-export default function VoiceInput({ id, connected, disabled, config, onText, onBusy }: {
-  id: string; connected: boolean; disabled: boolean; config?: DictationInfo
-  onText: (text: string, recordingId: string) => void; onBusy: (busy: boolean) => void
+export default function VoiceInput({ id, connected, disabled, config, hotkey = false, onText, onBusy, transcriber = transcribeMobileAudio }: {
+  id: string; connected: boolean; disabled: boolean; config?: DictationInfo; hotkey?: boolean
+  transcriber?: typeof transcribeMobileAudio
+  onText: (text: string, recordingId: string) => void | Promise<void>; onBusy: (busy: boolean) => void
 }) {
   const [phase, setPhase] = useState<Phase>('idle'), [seconds, setSeconds] = useState(0), [error, setError] = useState('')
   const [recording, setRecording] = useState<VoiceDraft | null>(null), [recovered, setRecovered] = useState(false)
@@ -33,15 +35,25 @@ export default function VoiceInput({ id, connected, disabled, config, onText, on
     return () => { alive.current = false; controller.current?.abort(); stop(); document.removeEventListener('visibilitychange', hidden) }
   }, [id, stop])
   useEffect(() => { onBusy(phase === 'permission' || phase === 'recording' || phase === 'transcribing') }, [phase, onBusy])
+  const root = useRef<HTMLDivElement>(null), toggle = useRef<() => boolean>(() => false)
+  useEffect(() => {
+    toggle.current = () => {
+      if (!root.current?.getClientRects().length) return false
+      if (phase === 'recording') { stop(); return true }
+      if (phase !== 'idle' || disabled || !connected || !recovered) return false
+      void start(); return true
+    }
+  })
+  useEffect(() => hotkey ? onDoubleCtrl(() => toggle.current()) : undefined, [hotkey])
   async function transcribe(saved: VoiceDraft) {
     const request = ++serial.current
     setPhase('transcribing'); setError(''); busyHandler.current(true)
     const abort = new AbortController(); controller.current = abort
     try {
-      const result = await transcribeMobileAudio(saved, abort.signal)
+      const result = await transcriber(saved, abort.signal)
       if (!alive.current || request !== serial.current) return
       // The parent persists the text before removing the recoverable recording.
-      textHandler.current(result.text, saved.id)
+      await textHandler.current(result.text, saved.id)
       await deleteVoiceDraft(id)
       if (!alive.current || request !== serial.current) return
       setRecording(null); setPhase('idle'); setError('')
@@ -52,7 +64,7 @@ export default function VoiceInput({ id, connected, disabled, config, onText, on
   }
   async function start() {
     if (disabled || !connected || !recovered || phase !== 'idle') return
-    if (!config?.available) { setError('Voice input needs a transcription API key on your computer. You can also use your keyboard microphone.'); return }
+    if (!config?.available) { setError(config?.provider === 'off' ? 'Dictation is off. Choose a provider in Phone settings or desktop Settings.' : config?.provider === 'openai' || config?.provider === 'openrouter' ? 'The selected paid provider needs an API key on your computer. Choose Local Whisper for free dictation.' : 'Set up local Whisper on your computer to enable free voice input.'); return }
     if (!supported) { setError('Microphone recording is unavailable in this browser. Open the HTTPS page in Chrome or Safari, or use your keyboard microphone.'); return }
     setPhase('permission'); setError(''); busyHandler.current(true); discard.current = false
     const request = ++serial.current
@@ -110,13 +122,13 @@ export default function VoiceInput({ id, connected, disabled, config, onText, on
     link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-  return <div className={`mobile-voice ${phase}`}>
-    <button type="button" className="mobile-icon mobile-mic" aria-label={phase === 'recording' ? 'Stop recording and transcribe' : 'Dictate a message'} title="Dictate a message" disabled={phase !== 'recording' && (disabled || !connected || !recovered || phase !== 'idle')} onClick={() => phase === 'recording' ? stop() : void start()}><Icon name={phase === 'recording' ? 'stop' : 'mic'} /></button>
+  return <div ref={root} className={`mobile-voice ${phase}`}>
+    <button type="button" className="mobile-icon mobile-mic" aria-label={phase === 'recording' ? 'Stop recording and transcribe' : 'Dictate a message'} title={hotkey ? 'Dictate a message · double-tap Ctrl' : 'Dictate a message'}disabled={phase !== 'recording' && (disabled || !connected || !recovered || phase !== 'idle')} onClick={() => phase === 'recording' ? stop() : void start()}><Icon name={phase === 'recording' ? 'stop' : 'mic'} /></button>
     {phase !== 'idle' && <div className="mobile-voice-panel" role="status">
       <span>{phase === 'permission' ? 'Allow microphone access…' : phase === 'recording' ? `Recording ${clock} · tap Stop when finished` : phase === 'transcribing' ? 'Transcribing… Your message will stay a draft.' : `Saved recording · ${clock}`}</span>
       {phase === 'recording' && <button type="button" onClick={() => stop(true)}>Cancel recording</button>}
       {phase === 'saved' && <div><button type="button" disabled={!connected || disabled} onClick={() => recording && void transcribe(recording)}>Transcribe recording</button><button type="button" onClick={download}>Download audio</button><button type="button" onClick={() => void remove()}>Discard recording</button></div>}
-      {phase === 'recording' && <small>Up to {config?.maxSeconds || 120} seconds. Transcription uses {config?.provider === 'openrouter' ? 'OpenRouter' : 'OpenAI'} API credit.</small>}
+      {phase === 'recording' && <small>Up to {config?.maxSeconds || 120} seconds. Transcription uses {config?.provider === 'local' ? 'local Whisper on your computer; no API credit' : config?.provider === 'openrouter' ? 'OpenRouter API credit' : 'OpenAI API credit'}.</small>}
     </div>}
     {error && <div className="mobile-voice-error" role="alert">{error}<button type="button" aria-label="Dismiss voice input error" onClick={() => setError('')}><Icon name="close" size={14} /></button></div>}
   </div>
